@@ -258,92 +258,85 @@ function editAnswer(qid) {
   goTo('screen-question');
 }
 
-/* ===================== RENDER WHERE CARDS ===================== */
-function renderWhereCards(whereList) {
-  const def = DEFENSORIAS[state.user.state];
-  return whereList.map(w => {
-    let nome = w.nome;
-    let desc = w.desc;
-    let tel = null, email = null, url = w.customUrl || null;
+/* ===================== RENDER REPORT ===================== */
+const CONTACT_ICON = { tel: '☎', email: '✉', site: '⌖' };
+const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-    if (w.dynamic === 'defensoria' && def) {
-      nome = def.nome;
-      tel = def.tel;
-      email = def.email;
-      url = def.url;
-    } else if (w.federal && FEDERAL_CONTACTS[w.federal]) {
-      const f = FEDERAL_CONTACTS[w.federal];
-      tel = f.tel;
-      email = f.email;
-      url = f.site;
-    }
-
-    const contactItems = [];
-    if (tel) contactItems.push(`<li><span class="icon">☎</span><span>${tel}</span></li>`);
-    if (email) contactItems.push(`<li><span class="icon">✉</span><a href="mailto:${email}">${email}</a></li>`);
-    if (url) {
-      const display = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
-      contactItems.push(`<li><span class="icon">⌖</span><a href="${url}" target="_blank" rel="noopener noreferrer">${display}</a></li>`);
-    }
-
+function renderWhereCards(where) {
+  return where.map(w => {
+    const items = w.contacts.map(c => {
+      const inner = c.href
+        ? `<a href="${esc(c.href)}"${c.kind === 'site' ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(c.text)}</a>`
+        : `<span>${esc(c.text)}</span>`;
+      return `<li><span class="icon" aria-hidden="true">${CONTACT_ICON[c.kind]}</span>${inner}</li>`;
+    }).join('');
     return `
       <div class="where-card">
-        <h4>${nome}</h4>
-        <p>${desc}</p>
+        <h4>${w.nome}</h4>
+        <p>${w.desc}</p>
         ${w.free ? '<span class="free">Gratuito</span>' : ''}
-        ${contactItems.length ? `<ul class="contact-list">${contactItems.join('')}</ul>` : ''}
-      </div>
-    `;
+        ${items ? `<ul class="contact-list">${items}</ul>` : ''}
+      </div>`;
   }).join('');
 }
 
-/* ===================== RENDER LEGAL LIST ===================== */
-function renderLegalList(legalList) {
-  return legalList.map(l => {
-    const [title, desc, urlKey] = l;
-    const url = urlKey ? LEGAL_URLS[urlKey] : null;
-    const titleEl = url
-      ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${title}</a>`
-      : `<span class="nolink">${title}</span>`;
-    return `<li>${titleEl} — ${desc}</li>`;
+function renderLegalList(legal) {
+  return legal.map(l => {
+    const titleEl = l.url
+      ? `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.title}</a>`
+      : `<span class="nolink">${l.title}</span>`;
+    return `<li>${titleEl} — ${l.desc}</li>`;
   }).join('');
 }
 
-/* ===================== GENERATE REPORT ===================== */
+let currentReport = null;
 function generateReport() {
-  const key = decidePath(state.answers);
-  const path = PATHS[key];
+  const r = currentReport = buildReport(state.answers, state.user);
+  const path = r.path;
 
   $('reportTitle').innerHTML = path.title;
-  $('reportName').textContent = ' ' + state.user.name;
-  $('reportState').textContent = ' ' + state.user.state;
-  $('reportDate').textContent = ' ' + new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
-
+  $('reportName').textContent = ' ' + r.name;
+  $('reportState').textContent = ' ' + r.state;
+  $('reportDate').textContent = ' ' + r.dateText;
   $('verdictTitle').textContent = path.verdictH;
   $('verdictText').innerHTML = path.verdictP;
-
   $('stepsList').innerHTML = path.steps.map(s =>
-    `<li><strong>${s[0]}</strong><span class="step-detail">${s[1]}</span></li>`
-  ).join('');
-
+    `<li><strong>${s[0]}</strong><span class="step-detail">${s[1]}</span></li>`).join('');
   $('docsList').innerHTML = path.docs.map(d => `<li>${d}</li>`).join('');
-  $('whereList').innerHTML = renderWhereCards(path.where);
-  $('legalList').innerHTML = renderLegalList(path.legal);
-
+  $('whereList').innerHTML = renderWhereCards(r.where);
+  $('legalList').innerHTML = renderLegalList(r.legal);
+  $('pdfStatus').textContent = '';
+  $('pdfStatus').classList.remove('error');
   attachGlossaryTooltips($('screen-report'));
 }
 
-/* ===================== PRINT / SAVE AS PDF ===================== */
-function printReport() {
-  // Usa o diálogo de impressão do navegador. No "Destino" o usuário pode
-  // escolher "Salvar como PDF" para baixar o arquivo, ou enviar para uma
-  // impressora física. O CSS @media print limpa header, nav e botões.
-  window.print();
+/* ===================== PDF / IMPRESSÃO ===================== */
+function printReport() { window.print(); }
+
+async function downloadReportPdf() {
+  const btn = $('downloadBtn'), label = btn.querySelector('.dl-label'), status = $('pdfStatus');
+  if (!currentReport) return;
+  btn.disabled = true; label.textContent = 'Gerando PDF…';
+  status.classList.remove('error'); status.textContent = '';
+  try {
+    const lib = window.jspdf && window.jspdf.jsPDF;
+    if (!lib) throw new Error('biblioteca de PDF não carregada');
+    const doc = buildPdf(currentReport, lib);
+    doc.save(currentReport.filename);
+    status.textContent = 'PDF gerado: ' + currentReport.filename;
+  } catch (err) {
+    console.error(err);
+    status.classList.add('error');
+    status.textContent = 'Não foi possível gerar o PDF. Use "Imprimir" e escolha "Salvar como PDF".';
+  } finally {
+    btn.disabled = false; label.textContent = 'Baixar PDF';
+  }
 }
 
 /* ===================== RESTART ===================== */
 function restart() {
   state = { user: { name: '', state: '' }, answers: {}, currentQId: null, visited: [] };
+  currentReport = null;
   $('userName').value = '';
   $('userState').value = '';
   $('startBtn').disabled = true;
@@ -387,7 +380,8 @@ function init() {
     goTo('screen-report');
   });
 
-  $('downloadBtn').addEventListener('click', printReport);
+  $('downloadBtn').addEventListener('click', downloadReportPdf);
+  $('printBtn').addEventListener('click', printReport);
   $('restartBtn').addEventListener('click', () => {
     if (confirm('Tem certeza que deseja refazer o questionário? As respostas atuais serão apagadas.')) restart();
   });

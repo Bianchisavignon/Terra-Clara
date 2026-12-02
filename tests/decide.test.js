@@ -107,3 +107,31 @@ test('integridade dos dados: links legais e contatos referenciados existem', () 
   }
   assert.strictEqual(Object.keys(DEFENSORIAS).length, 27);
 });
+
+/* ---------- Relatório e PDF ---------- */
+test('buildReport resolve a Defensoria do estado e o nome do arquivo', () => {
+  const r = ctx.buildReport({ community: 'nao', inherited: 'sim_sem_inv' }, { name: 'José da Conceição', state: 'Santa Catarina' });
+  assert.strictEqual(r.key, 'heranca_sem_inventario');
+  assert.strictEqual(r.where[0].nome, ctx.DEFENSORIAS['Santa Catarina'].nome);
+  assert.strictEqual(r.filename, 'terra-clara-relatorio-jose-da-conceicao.pdf');
+});
+
+test('plainText remove tags e entidades', () => {
+  assert.strictEqual(ctx.plainText('<em>Olá</em> <span class="gloss">a &amp; b</span>'), 'Olá a & b');
+});
+
+test('gera PDF válido para todos os 16 caminhos, com acentos e sem erro', () => {
+  const { jsPDF } = require('../js/vendor/jspdf.umd.min.js');
+  const pdfSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'pdf.js'), 'utf8');
+  vm.runInContext(pdfSrc.replace(/^(const|let) /gm, 'var '), ctx, { filename: 'pdf.js' });
+  const answersByPath = {};
+  for (const a of allFlows()) answersByPath[ctx.decidePath(a)] ??= a;
+  assert.strictEqual(Object.keys(answersByPath).length, Object.keys(PATHS).length);
+  for (const [key, answers] of Object.entries(answersByPath)) {
+    const report = ctx.buildReport(answers, { name: 'Maria Conceição', state: 'Santa Catarina' });
+    const doc = ctx.buildPdf(report, jsPDF);
+    const bytes = Buffer.from(doc.output('arraybuffer'));
+    assert.strictEqual(bytes.subarray(0, 5).toString(), '%PDF-', key);
+    assert.ok(doc.getNumberOfPages() >= 1 && bytes.length > 3000, key);
+  }
+});
