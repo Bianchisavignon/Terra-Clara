@@ -109,3 +109,54 @@ function decidePath(a) {
   }
   return 'orientacao_geral';
 }
+
+/* ---- Modelo do relatório (usado pela tela e pelo PDF) ---- */
+// Remove tags HTML (os textos dos caminhos têm <em> e <span class="gloss">).
+function plainText(html) {
+  return String(html)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ').trim();
+}
+
+// Resolve "onde buscar apoio": troca Defensoria genérica pela do estado e
+// monta a lista de contatos (telefone, e-mail, site) de cada card.
+function resolveWhere(whereList, stateName) {
+  const def = DEFENSORIAS[stateName];
+  return whereList.map(w => {
+    let nome = w.nome, tel = null, email = null, url = w.customUrl || null;
+    if (w.dynamic === 'defensoria' && def) {
+      nome = def.nome; tel = def.tel; email = def.email; url = def.url;
+    } else if (w.federal && FEDERAL_CONTACTS[w.federal]) {
+      const f = FEDERAL_CONTACTS[w.federal];
+      tel = f.tel; email = f.email; url = f.site;
+    }
+    const contacts = [];
+    if (tel)   contacts.push({ kind: 'tel',   text: tel });
+    if (email) contacts.push({ kind: 'email', text: email, href: 'mailto:' + email });
+    if (url)   contacts.push({ kind: 'site',  text: url.replace(/^https?:\/\//, '').replace(/\/$/, ''), href: url });
+    return { nome, desc: w.desc, free: !!w.free, contacts };
+  });
+}
+
+function formatDatePt(date) {
+  return date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+function reportFilename(name) {
+  const slug = String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return 'terra-clara-relatorio' + (slug ? '-' + slug : '') + '.pdf';
+}
+
+function buildReport(answers, user, date = new Date()) {
+  const key = decidePath(answers);
+  const path = PATHS[key];
+  return {
+    key, path,
+    name: user.name, state: user.state, dateText: formatDatePt(date),
+    where: resolveWhere(path.where, user.state),
+    legal: path.legal.map(([title, desc, urlKey]) => ({ title, desc, url: urlKey ? LEGAL_URLS[urlKey] : null })),
+    filename: reportFilename(user.name)
+  };
+}
